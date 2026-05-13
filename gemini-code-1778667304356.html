@@ -1,0 +1,203 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>实时工时金币器</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <style>
+        body { background-color: #0a0a0a; overflow: hidden; color: white; font-family: sans-serif; }
+        
+        .app-container {
+            width: 100vw; height: 100vh; max-width: 430px; margin: 0 auto;
+            position: relative; display: flex; flex-direction: column; padding: 1.5rem;
+        }
+
+        /* 易点击的大金币 */
+        .coin {
+            position: absolute; 
+            width: 65px; height: 65px; 
+            background: radial-gradient(circle, #ffe066 0%, #f59e0b 100%);
+            border-radius: 50%; border: 3px solid #b45309;
+            z-index: 50; cursor: pointer;
+            display: flex; align-items: center; justify-content: center;
+            box-shadow: 0 6px 12px rgba(0,0,0,0.4);
+            animation: fall-vertical 3.5s linear forwards;
+        }
+
+        @keyframes fall-vertical {
+            0% { top: -100px; }
+            100% { top: 110vh; }
+        }
+
+        .shatter {
+            position: absolute; width: 12px; height: 12px;
+            background: #fcd34d; border-radius: 2px;
+            pointer-events: none; z-index: 60;
+            animation: explode 0.5s ease-out forwards;
+        }
+
+        @keyframes explode {
+            0% { transform: translate(0, 0) scale(1); opacity: 1; }
+            100% { transform: translate(var(--tx), var(--ty)) scale(0); opacity: 0; }
+        }
+    </style>
+</head>
+<body>
+
+<div class="app-container">
+    <!-- 设置面板 -->
+    <div id="setup-panel" class="z-50 space-y-4 bg-gray-900/95 p-6 rounded-3xl border border-gray-800 shadow-2xl">
+        <h2 class="text-xl font-bold text-yellow-500 text-center">实时收入追踪</h2>
+        
+        <div class="grid grid-cols-2 gap-3">
+            <div class="col-span-2">
+                <label class="block text-xs text-gray-400 mb-1">月薪 (¥)</label>
+                <input type="number" id="salary" value="10000" class="w-full bg-gray-800 rounded-xl p-3 border border-gray-700">
+            </div>
+            <div>
+                <label class="block text-xs text-gray-400 mb-1">开始上班</label>
+                <input type="time" id="startTime" value="09:00" class="w-full bg-gray-800 rounded-xl p-3 border border-gray-700">
+            </div>
+            <div>
+                <label class="block text-xs text-gray-400 mb-1">预计下班</label>
+                <input type="time" id="endTime" value="18:00" class="w-full bg-gray-800 rounded-xl p-3 border border-gray-700">
+            </div>
+            <div class="col-span-2">
+                <label class="block text-xs text-gray-400 mb-1">展示单位</label>
+                <select id="unit" class="w-full bg-gray-800 rounded-xl p-3 border border-gray-700">
+                    <option value="sec">按秒实时更新</option>
+                    <option value="min">按分实时更新</option>
+                </select>
+            </div>
+        </div>
+
+        <button onclick="startApp()" class="w-full bg-yellow-500 text-black font-black py-4 rounded-2xl active:scale-95 transition-transform">
+            进入搬砖模式
+        </button>
+    </div>
+
+    <!-- 展示面板 -->
+    <div id="display-panel" class="hidden z-10 flex-1 flex flex-col items-center justify-center">
+        <div class="text-gray-500 text-sm mb-2 uppercase tracking-tighter" id="status-text">正在计算中...</div>
+        <div id="main-counter" class="text-6xl font-mono font-black text-yellow-500 mb-6 text-center">¥0.0000</div>
+        
+        <div class="space-y-2 text-center">
+            <div id="time-info" class="text-xs text-gray-400 bg-gray-800/50 px-4 py-2 rounded-full border border-gray-700"></div>
+            <button onclick="location.reload()" class="block mx-auto text-gray-600 text-xs underline mt-10">重新设置</button>
+        </div>
+    </div>
+</div>
+
+<script>
+    let ratePerSecond = 0;
+    let startTimeStr, endTimeStr, unit;
+    const audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+
+    // 简易音效
+    function playCoinSound() {
+        const osc = audioCtx.createOscillator();
+        const gain = audioCtx.createGain();
+        osc.type = 'sine';
+        osc.frequency.setValueAtTime(900, audioCtx.currentTime);
+        gain.gain.setValueAtTime(0.1, audioCtx.currentTime);
+        gain.gain.exponentialRampToValueAtTime(0.01, audioCtx.currentTime + 0.1);
+        osc.connect(gain); gain.connect(audioCtx.destination);
+        osc.start(); osc.stop(audioCtx.currentTime + 0.1);
+    }
+
+    function startApp() {
+        const salary = parseFloat(document.getElementById('salary').value);
+        startTimeStr = document.getElementById('startTime').value;
+        endTimeStr = document.getElementById('endTime').value;
+        unit = document.getElementById('unit').value;
+
+        // 计算薪资速率（假设每月22天）
+        const [sH, sM] = startTimeStr.split(':').map(Number);
+        const [eH, eM] = endTimeStr.split(':').map(Number);
+        const dailyTotalSeconds = (eH * 3600 + eM * 60) - (sH * 3600 + sM * 60);
+
+        if (dailyTotalSeconds <= 0) return alert("下班时间必须晚于上班时间");
+
+        // 每秒应得金额
+        ratePerSecond = salary / (22 * dailyTotalSeconds);
+
+        document.getElementById('setup-panel').classList.add('hidden');
+        document.getElementById('display-panel').classList.remove('hidden');
+
+        if (audioCtx.state === 'suspended') audioCtx.resume();
+
+        // 启动主循环
+        updateRealtime();
+        setInterval(updateRealtime, 1000);
+    }
+
+    function updateRealtime() {
+        const now = new Date();
+        const todayStr = now.toISOString().split('T')[0];
+        
+        // 构建起始和结束的Date对象
+        const startDate = new Date(`${todayStr}T${startTimeStr}:00`);
+        const endDate = new Date(`${todayStr}T${endTimeStr}:00`);
+
+        let secondsElapsed = (now - startDate) / 1000;
+        let status = "📈 正在赚钱中...";
+
+        // 边界处理
+        if (now < startDate) {
+            secondsElapsed = 0;
+            status = "⏳ 还没上班，收益未开始";
+        } else if (now > endDate) {
+            secondsElapsed = (endDate - startDate) / 1000;
+            status = "🏠 已下班，今日结算完毕";
+        }
+
+        const currentEarnings = secondsElapsed * ratePerSecond;
+        
+        // 更新界面
+        document.getElementById('main-counter').innerText = `¥${currentEarnings.toFixed(4)}`;
+        document.getElementById('status-text').innerText = status;
+        document.getElementById('time-info').innerText = `当前时间: ${now.getHours().toString().padStart(2,'0')}:${now.getMinutes().toString().padStart(2,'0')}:${now.getSeconds().toString().padStart(2,'0')}`;
+
+        // 金币掉落逻辑
+        if (now >= startDate && now <= endDate) {
+            // 如果是按秒，每秒掉一个；如果按分，每分钟掉一个（秒数为0时）
+            if (unit === 'sec' || (unit === 'min' && now.getSeconds() === 0)) {
+                createCoin();
+            }
+        }
+    }
+
+    function createCoin() {
+        const coin = document.createElement('div');
+        coin.className = 'coin';
+        coin.style.left = (Math.random() * 75 + 10) + 'vw';
+        coin.innerHTML = '<span style="font-size:24px">💰</span>';
+        
+        coin.onmousedown = (e) => {
+            e.stopPropagation();
+            shatter(e.clientX, e.clientY);
+            coin.remove();
+        };
+
+        document.body.appendChild(coin);
+        setTimeout(() => { if(coin) coin.remove(); }, 3500);
+    }
+
+    function shatter(x, y) {
+        playCoinSound();
+        for (let i = 0; i < 12; i++) {
+            const p = document.createElement('div');
+            p.className = 'shatter';
+            p.style.left = x + 'px';
+            p.style.top = y + 'px';
+            p.style.setProperty('--tx', (Math.random() - 0.5) * 250 + 'px');
+            p.style.setProperty('--ty', (Math.random() - 0.5) * 250 + 'px');
+            document.body.appendChild(p);
+            setTimeout(() => p.remove(), 500);
+        }
+    }
+</script>
+
+</body>
+</html>
